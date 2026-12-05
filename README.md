@@ -42,3 +42,12 @@ Modules talk through a small event bus (`src/shared/runtime.js`): `order.paid`, 
 ## Agent tasks
 
 `docs/agent-tasks.md` lists six tasks written as Jira issues, for coding agents to pick up. Put the Jira key in the branch name or pull request title (for example `claude/SHOP-12-refund-race`) so Understood can link the pull request to its issue.
+
+## Understood integration
+
+`.github/workflows/understood.yml` runs when a pull request is merged. `.github/scripts/send-to-understood.mjs` (Node built-ins only) collects the PR details, changed files, commit messages and a 12,000-character diff excerpt, signs them with HMAC-SHA256 and posts them to the Understood web trigger. It needs two repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `UNDERSTOOD_WEBTRIGGER_URL` | the URL from `forge webtrigger create -f ingest-pr ...` |
+| `UNDERSTOOD_SECRET` | the same value as the Forge variable `UNDERSTOOD_SECRET` |

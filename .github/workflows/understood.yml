@@ -1,0 +1,38 @@
+# Sends every merged pull request to Understood (a Forge app in Jira), which works out
+# which components it touched and whether an AI agent wrote it.
+#
+# Repository secrets needed (Settings > Secrets and variables > Actions):
+#   UNDERSTOOD_WEBTRIGGER_URL  from: forge webtrigger create -f ingest-pr ...
+#   UNDERSTOOD_SECRET          the same value as the Forge variable UNDERSTOOD_SECRET
+name: Understood
+
+on:
+  pull_request:
+    types: [closed]
+
+# Read-only: the script only reads git history and the event payload.
+permissions:
+  contents: read
+
+jobs:
+  send-to-understood:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history so the script can diff the base against the pull request head.
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Send merged pull request to Understood
+        env:
+          UNDERSTOOD_WEBTRIGGER_URL: ${{ secrets.UNDERSTOOD_WEBTRIGGER_URL }}
+          UNDERSTOOD_SECRET: ${{ secrets.UNDERSTOOD_SECRET }}
+        run: node .github/scripts/send-to-understood.mjs
