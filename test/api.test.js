@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { buildShop, ITEMS } from './helpers.js';
+
+let server;
+let base;
+
+before(async () => {
+  const { app } = await buildShop({ clock: { now: () => Date.now() } });
+  server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+
+after(() => server.close());
+
+async function call(method, path, { token, body } = {}) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+const login = async (email, password) => (await call('POST', '/auth/login', { body: { email, password } })).body.accessToken;
+
+test('order -> payment -> refund over HTTP', async () => {
+  const customer = await login('alex@shop.test', 'customer-password');
+  const admin = await login('admin@shop.test', 'admin-password');
+
+  const order = await call('POST', '/orders', { token: customer, body: { items: ITEMS } });
+  assert.equal(order.status, 201);
+
+  const payment = await call('POST', '/payments', { token: customer, body: { orderId: order.body.id } });
+  assert.equal(payment.status, 201);
+
+  const denied = await call('POST', `/payments/${payment.body.id}/refunds`, {
+    token: customer, body: { amountCents: 100, reason: 'damaged' },
+  });
+  assert.equal(denied.status, 403);
+
+  const refund = await call('POST', `/payments/${payment.body.id}/refunds`, {
+    token: admin, body: { amountCents: 100, reason: 'damaged' },
+  });
+  assert.equal(refund.status, 201);
+  assert.equal(refund.body.status, 'partially_refunded');
+});
+
+test('errors come back as JSON with a code', async () => {
+  assert.deepEqual((await call('GET', '/orders/ord_x')).body.error, 'unauthorized');
+  const token = await login('alex@shop.test', 'customer-password');
+  const missing = await call('GET', '/orders/ord_missing', { token });
+  assert.equal(missing.status, 404);
+  assert.equal(missing.body.error, 'not_found');
+  assert.equal((await call('GET', '/nope')).status, 404);
+});
