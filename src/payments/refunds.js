@@ -8,9 +8,31 @@ const REFUNDABLE_ORDER_STATES = new Set([OrderStatus.PAID, OrderStatus.SHIPPED, 
 export const REFUND_REASONS = ['damaged', 'not_received', 'wrong_item', 'customer_request', 'other'];
 
 export function createRefundsService({ provider, payments, orders, bus, clock = systemClock }) {
+  // Tail of the refund queue for each payment. Refunds for one payment run one after
+  // another, so each validates against the amounts the previous one left behind;
+  // refunds for different payments do not wait for each other.
+  const queues = new Map();
+
+  function enqueue(paymentId, work) {
+    const previous = queues.get(paymentId) ?? Promise.resolve();
+    // A failed refund must not block the ones queued behind it.
+    const run = previous.catch(() => {}).then(work);
+    queues.set(paymentId, run);
+    // Drop the entry once this is the last refund, so the map does not grow forever.
+    const cleanUp = () => {
+      if (queues.get(paymentId) === run) queues.delete(paymentId);
+    };
+    run.then(cleanUp, cleanUp);
+    return run;
+  }
+
   // Refund part or all of a captured payment. When the whole amount has been refunded,
   // the payment becomes "refunded" and so does the order.
-  async function refund(paymentId, { amountCents, reason }, by) {
+  function refund(paymentId, request, by) {
+    return enqueue(paymentId, () => refundNow(paymentId, request, by));
+  }
+
+  async function refundNow(paymentId, { amountCents, reason }, by) {
     const payment = payments.get(paymentId);
     const order = orders.get(payment.orderId);
 

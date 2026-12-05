@@ -46,6 +46,11 @@ export class FakePaymentProvider {
     return { refundId: newId('re'), chargeId, amountCents };
   }
 
+  // Total refunded on a charge, so tests can compare our records with the provider's.
+  refundedCents(chargeId) {
+    return this.#charges.get(chargeId)?.refundedCents ?? 0;
+  }
+
   chargeCount() {
     return this.#charges.size;
   }

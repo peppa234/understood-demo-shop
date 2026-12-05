@@ -62,3 +62,75 @@ test('cancelled orders cannot be refunded', async () => {
     /nothing to refund/,
   );
 });
+
+test('concurrent refunds on one payment are applied one at a time', async () => {
+  const provider = new FakePaymentProvider();
+  const { services, payment, admin } = await paidOrder({ provider });
+  const results = await Promise.all([300, 400].map((amountCents) =>
+    services.refunds.refund(payment.id, { amountCents, reason: 'damaged' }, admin.id)));
+
+  const after = services.payments.get(payment.id);
+  assert.equal(after.refundedCents, 700);
+  assert.deepEqual(after.refunds.map((r) => r.amountCents), [300, 400]);
+  assert.equal(provider.refundedCents(payment.chargeId), 700);
+  assert.equal(results[1].refundedCents, 700);
+});
+
+test('a concurrent refund that no longer fits is rejected after the first one finishes', async () => {
+  const provider = new FakePaymentProvider();
+  const { services, payment, admin } = await paidOrder({ provider });
+  const [first, second] = await Promise.allSettled([
+    services.refunds.refund(payment.id, { amountCents: payment.amountCents - 100, reason: 'other' }, admin.id),
+    services.refunds.refund(payment.id, { amountCents: 200, reason: 'other' }, admin.id),
+  ]);
+
+  assert.equal(first.status, 'fulfilled');
+  assert.equal(second.status, 'rejected');
+  assert.equal(second.reason.status, 409);
+  assert.equal(second.reason.code, 'amount_too_large');
+  const after = services.payments.get(payment.id);
+  assert.equal(after.refundedCents, payment.amountCents - 100);
+  assert.equal(provider.refundedCents(payment.chargeId), after.refundedCents);
+});
+
+test('a failed refund does not block the next one', async () => {
+  const provider = new FakePaymentProvider();
+  const { services, payment, admin } = await paidOrder({ provider });
+  provider.failNext('provider_unavailable');
+  const [failed, ok] = await Promise.allSettled([
+    services.refunds.refund(payment.id, { amountCents: 300, reason: 'other' }, admin.id),
+    services.refunds.refund(payment.id, { amountCents: 400, reason: 'other' }, admin.id),
+  ]);
+
+  assert.equal(failed.status, 'rejected');
+  assert.equal(ok.status, 'fulfilled');
+  assert.equal(services.payments.get(payment.id).refundedCents, 400);
+  assert.equal(provider.refundedCents(payment.chargeId), 400);
+});
+
+test('refunds on different payments do not wait for each other', async () => {
+  // A provider whose refunds hang until released, to see which calls have started.
+  const provider = new FakePaymentProvider();
+  const started = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const realRefund = provider.refund.bind(provider);
+  provider.refund = async (args) => {
+    started.push(args.chargeId);
+    await gate;
+    return realRefund(args);
+  };
+
+  const shop = await buildShop({ provider });
+  const pay = async () => {
+    const order = shop.services.orders.create(shop.customer.id, ITEMS);
+    return shop.services.payments.capture(shop.customer, order.id);
+  };
+  const [a, b] = [await pay(), await pay()];
+  const refunds = [a, b].map((p) => shop.services.refunds.refund(p.id, { amountCents: 100, reason: 'other' }, shop.admin.id));
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started.sort(), [a.chargeId, b.chargeId].sort());
+  release();
+  await Promise.all(refunds);
+});
