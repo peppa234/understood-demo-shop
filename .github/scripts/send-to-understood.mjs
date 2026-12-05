@@ -1,12 +1,12 @@
 // Collects a merged pull request from the GitHub event and git history, signs it with
-// HMAC-SHA256 and POSTs it to the Understood web trigger. Node built-ins only.
+// HMAC-SHA256 and POSTs it to an external service. Node built-ins only.
 //
 // Env: GITHUB_EVENT_PATH (set by Actions), UNDERSTOOD_WEBTRIGGER_URL, UNDERSTOOD_SECRET.
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-// Keep in step with LIMITS in the Understood app (src/ingest/payload.js).
+// Keep in step with the receiving service's limits.
 const LIMITS = { body: 20000, diff: 12000, files: 1000, commits: 250, commitMessage: 4000, labels: 50 };
 const JIRA_KEY = /\b[A-Z][A-Z0-9]+-\d+\b/;
 const RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
@@ -113,7 +113,7 @@ async function post(url, body, signature) {
     console.log(`Attempt ${attempt}: ${status ?? 'network error'} ${text}`.trim());
     if (status >= 200 && status < 300) return;
     if (attempt === ATTEMPTS || (status && !RETRY_STATUSES.has(status))) {
-      fail(`Understood rejected the pull request (${status ?? 'network error'}).`);
+      fail(`The service rejected the pull request (${status ?? 'network error'}).`);
     }
     await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
   }

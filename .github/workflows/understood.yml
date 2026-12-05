@@ -1,10 +1,9 @@
-# Sends every merged pull request to Understood (a Forge app in Jira), which works out
-# which components it touched and whether an AI agent wrote it.
+# Sends every merged pull request to an external service, signed with HMAC-SHA256.
 #
 # Repository secrets needed (Settings > Secrets and variables > Actions):
-#   UNDERSTOOD_WEBTRIGGER_URL  from: forge webtrigger create -f ingest-pr ...
-#   UNDERSTOOD_SECRET          the same value as the Forge variable UNDERSTOOD_SECRET
-name: Understood
+#   UNDERSTOOD_WEBTRIGGER_URL  the URL that receives merged pull requests
+#   UNDERSTOOD_SECRET          the shared signing secret (the service holds the same value)
+name: Merged pull request webhook
 
 on:
   pull_request:
@@ -15,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  send-to-understood:
+  send-merged-pr:
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -31,7 +30,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Send merged pull request to Understood
+      - name: Send merged pull request
         env:
           UNDERSTOOD_WEBTRIGGER_URL: ${{ secrets.UNDERSTOOD_WEBTRIGGER_URL }}
           UNDERSTOOD_SECRET: ${{ secrets.UNDERSTOOD_SECRET }}

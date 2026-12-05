@@ -1,7 +1,7 @@
 {
   "name": "understood-demo-shop",
   "version": "1.0.0",
-  "description": "A small shop API (payments, auth, orders, notifications) used to demo Understood with coding-agent pull requests.",
+  "description": "A small shop API (payments, auth, orders, notifications) used as a sandbox for coding-agent pull requests.",
   "type": "module",
   "main": "src/server.js",
   "scripts": {

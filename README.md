@@ -1,6 +1,6 @@
-# Understood demo shop
+# Demo shop API
 
-A small Node/Express shop API with four modules. Coding agents (Claude, Cursor, Copilot) open pull requests here, and Understood (a Forge app for Jira) turns each merged agent-written pull request into short comprehension checks in Jira.
+A small Node/Express shop API with four modules: payments, auth, orders and notifications. It also serves as a sandbox for pull requests written by coding agents (Claude, Cursor, Copilot).
 
 Everything is in memory: no database, a fake card provider and a fake email channel. That keeps the repo small, while the logic in each module (money, state, security, retries) is realistic enough that agent-written changes are worth asking questions about.
 
@@ -41,13 +41,13 @@ Modules talk through a small event bus (`src/shared/runtime.js`): `order.paid`, 
 
 ## Agent tasks
 
-`docs/agent-tasks.md` lists six tasks written as Jira issues, for coding agents to pick up. Put the Jira key in the branch name or pull request title (for example `claude/SHOP-12-refund-race`) so Understood can link the pull request to its issue.
+`docs/agent-tasks.md` lists six tasks written as Jira issues, for coding agents to pick up. Put the Jira key in the branch name or pull request title (for example `claude/SHOP-12-refund-race`) so the pull request can be linked to its issue.
 
-## Understood integration
+## Merged pull request webhook
 
-`.github/workflows/understood.yml` runs when a pull request is merged. `.github/scripts/send-to-understood.mjs` (Node built-ins only) collects the PR details, changed files, commit messages and a 12,000-character diff excerpt, signs them with HMAC-SHA256 and posts them to the Understood web trigger. It needs two repository secrets:
+`.github/workflows/understood.yml` runs when a pull request is merged. `.github/scripts/send-to-understood.mjs` (Node built-ins only) collects the PR details, changed files, commit messages and a 12,000-character diff excerpt, signs them with HMAC-SHA256 and posts them to an external service. It needs two repository secrets:
 
 | Secret | Value |
 | --- | --- |
-| `UNDERSTOOD_WEBTRIGGER_URL` | the URL from `forge webtrigger create -f ingest-pr ...` |
-| `UNDERSTOOD_SECRET` | the same value as the Forge variable `UNDERSTOOD_SECRET` |
+| `UNDERSTOOD_WEBTRIGGER_URL` | the URL that receives merged pull requests |
+| `UNDERSTOOD_SECRET` | the shared secret used to sign each request (the receiving service holds the same value) |
