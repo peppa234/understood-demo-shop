@@ -1,6 +1,6 @@
 # Understood demo shop
 
-A small Node/Express shop API with four modules. Coding agents (Claude, Cursor, Copilot) open pull requests here, and [Understood](https://github.com/) turns each merged agent-written pull request into short comprehension checks in Jira.
+A small Node/Express shop API with four modules. Coding agents (Claude, Cursor, Copilot) open pull requests here, and Understood (a Forge app for Jira) turns each merged agent-written pull request into short comprehension checks in Jira.
 
 Everything is in memory: no database, a fake card provider and a fake email channel. That keeps the repo small, while the logic in each module (money, state, security, retries) is realistic enough that agent-written changes are worth asking questions about.
 
