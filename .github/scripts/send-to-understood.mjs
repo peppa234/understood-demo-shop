@@ -1,7 +1,8 @@
 // Collects a merged pull request from the GitHub event and git history, signs it with
 // HMAC-SHA256 and POSTs it to an external service. Node built-ins only.
 //
-// Env: GITHUB_EVENT_PATH (set by Actions), UNDERSTOOD_WEBTRIGGER_URL, UNDERSTOOD_SECRET.
+// Env: GITHUB_EVENT_PATH (set by Actions), UNDERSTOOD_WEBTRIGGER_URL, UNDERSTOOD_SECRET,
+// GITHUB_TOKEN (optional, read-only: to list who reviewed the pull request).
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -58,6 +59,27 @@ function diffExcerpt(range) {
   const diff = git(...options, 'src/') + git(...options, '.', ':(exclude)src/');
   const marker = '\n[diff truncated]\n';
   return diff.length <= LIMITS.diff ? diff : diff.slice(0, LIMITS.diff - marker.length) + marker;
+}
+
+// Logins of people who reviewed the pull request or were asked to, without the author. Optional:
+// any failure just sends no reviewers.
+async function reviewersOf(event) {
+  const pr = event.pull_request;
+  const logins = (pr.requested_reviewers ?? []).map((u) => u.login);
+  const token = process.env.GITHUB_TOKEN;
+  if (token) {
+    try {
+      const response = await fetch(`${process.env.GITHUB_API_URL ?? 'https://api.github.com'}/repos/${event.repository.full_name}/pulls/${pr.number}/reviews?per_page=100`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.ok) logins.push(...(await response.json()).map((review) => review.user?.login).filter(Boolean));
+      else console.log(`Could not list reviews: ${response.status}`);
+    } catch (error) {
+      console.log(`Could not list reviews: ${error.message}`);
+    }
+  }
+  return [...new Set(logins)].filter((login) => login !== pr.user?.login).slice(0, 20);
 }
 
 function buildPayload(event) {
@@ -132,10 +154,10 @@ if (!event.pull_request?.merged) {
   process.exit(0);
 }
 
-const payload = buildPayload(event);
+const payload = { ...buildPayload(event), reviewers: await reviewersOf(event) };
 const lines = payload.files.reduce((sum, f) => sum + f.additions + f.deletions, 0);
 console.log(`Sending ${payload.repo}#${payload.number}: ${payload.files.length} files, ${lines} lines, ` +
-  `${payload.commits.length} commits, Jira key ${payload.jiraKey ?? 'none'}`);
+  `${payload.commits.length} commits, ${payload.reviewers.length} reviewers, Jira key ${payload.jiraKey ?? 'none'}`);
 
 const body = JSON.stringify(payload);
 const signature = `sha256=${createHmac('sha256', secret).update(body, 'utf8').digest('hex')}`;
