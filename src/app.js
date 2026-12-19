@@ -26,7 +26,7 @@ export function createShop({
   const refreshTokens = createRefreshTokens({ clock });
   const auth = createAuthService({ accessTokens, refreshTokens, clock });
   const orders = createOrdersService({ bus, clock });
-  const payments = createPaymentsService({ provider, orders, clock });
+  const payments = createPaymentsService({ provider, orders, clock, retry });
   const refunds = createRefundsService({ provider, payments, orders, bus, clock });
   const notifier = createNotifier({ channel, getUser: auth.getUser, clock, retry });
   notifier.subscribe(bus);
