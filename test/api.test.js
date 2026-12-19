@@ -47,6 +47,17 @@ test('order -> payment -> refund over HTTP', async () => {
   assert.equal(refund.body.status, 'partially_refunded');
 });
 
+test('a reused refresh token is refused with refresh_token_reused', async () => {
+  const session = (await call('POST', '/auth/login', { body: { email: 'alex@shop.test', password: 'customer-password' } })).body;
+  const rotated = await call('POST', '/auth/refresh', { body: { refreshToken: session.refreshToken } });
+  assert.equal(rotated.status, 200);
+  const reused = await call('POST', '/auth/refresh', { body: { refreshToken: session.refreshToken } });
+  assert.equal(reused.status, 401);
+  assert.equal(reused.body.error, 'refresh_token_reused');
+  const after = await call('POST', '/auth/refresh', { body: { refreshToken: rotated.body.refreshToken } });
+  assert.equal(after.status, 401);
+});
+
 test('errors come back as JSON with a code', async () => {
   assert.deepEqual((await call('GET', '/orders/ord_x')).body.error, 'unauthorized');
   const token = await login('alex@shop.test', 'customer-password');
