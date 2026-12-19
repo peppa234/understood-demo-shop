@@ -40,6 +40,24 @@ function changedFiles(range) {
   });
 }
 
+// Line counts of every tracked text file in the folders the change touched (at the merge commit),
+// so the service can tell what share of a component the change rewrote. Files at the repository
+// root are left out rather than scanning the whole repository.
+function fileLines(files) {
+  const dirs = [...new Set(files.map((f) => f.path).filter((p) => p.includes('/')).map((p) => p.slice(0, p.lastIndexOf('/') + 1)))];
+  if (!dirs.length) return [];
+  const tracked = git('ls-files', '-z', '--', ...dirs).split('\0').filter(Boolean).slice(0, LIMITS.files);
+  return tracked.flatMap((path) => {
+    try {
+      const text = readFileSync(path, 'utf8');
+      if (text.includes('\0')) return [];
+      return [{ path, lines: text.split('\n').length - (text.endsWith('\n') ? 1 : 0) }];
+    } catch {
+      return [];
+    }
+  });
+}
+
 // Commit messages carry the trailers (e.g. Co-Authored-By) used to detect agents.
 function commitMessages(base, head) {
   return git('log', '--format=%H%x1f%B%x1e', `${base}..${head}`)
@@ -93,6 +111,7 @@ function buildPayload(event) {
   const title = pr.title ?? '';
   const body = (pr.body ?? '').slice(0, LIMITS.body);
   const branch = pr.head.ref;
+  const files = changedFiles(range);
   const jiraKey = [branch, title, body].map((text) => JIRA_KEY.exec(text)?.[0]).find(Boolean) ?? null;
 
   return {
@@ -109,7 +128,8 @@ function buildPayload(event) {
     labels: (pr.labels ?? []).map((label) => label.name).slice(0, LIMITS.labels),
     baseSha,
     headSha,
-    files: changedFiles(range),
+    files,
+    fileLines: fileLines(files),
     commits: commitMessages(baseSha, headSha),
     diff: diffExcerpt(range),
     jiraKey,
