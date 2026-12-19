@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { unauthorized } from '../shared/errors.js';
-import { systemClock } from '../shared/runtime.js';
+import { AppError, unauthorized } from '../shared/errors.js';
+import { newId, systemClock } from '../shared/runtime.js';
 
 export const ACCESS_TTL_MS = 15 * 60 * 1000;
 export const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -45,25 +45,39 @@ export function createAccessTokens({ secret, clock = systemClock, ttlMs = ACCESS
 }
 
 // Refresh tokens: opaque random strings kept server-side. Each use rotates the token:
-// the old one is revoked and a new one is issued.
+// the old one is revoked and a new one is issued in the same family (one family per login).
+// A revoked token presented again means two parties hold a copy, so the whole family is
+// revoked and both have to log in again (OAuth 2.0 refresh token reuse detection).
 export function createRefreshTokens({ clock = systemClock, ttlMs = REFRESH_TTL_MS } = {}) {
-  const tokens = new Map(); // token -> { userId, expiresAt, revoked }
+  const tokens = new Map(); // token -> { userId, familyId, expiresAt, revoked }
 
-  function issue(userId) {
+  // Without a familyId this starts a new family: call it that way only at login.
+  function issue(userId, familyId = newId('fam')) {
     const token = randomBytes(32).toString('base64url');
-    tokens.set(token, { userId, expiresAt: clock.now() + ttlMs, revoked: false });
+    tokens.set(token, { userId, familyId, expiresAt: clock.now() + ttlMs, revoked: false });
     return token;
+  }
+
+  function revokeFamily(familyId) {
+    for (const record of tokens.values()) {
+      if (record.familyId === familyId) record.revoked = true;
+    }
   }
 
   function rotate(token) {
     const record = tokens.get(token);
-    if (!record || record.revoked) throw unauthorized('Invalid refresh token');
+    if (!record) throw unauthorized('Invalid refresh token');
+    // Expiry is checked first: an old token that simply ran out is not treated as reuse.
     if (clock.now() >= record.expiresAt) {
       tokens.delete(token);
       throw unauthorized('Refresh token expired');
     }
+    if (record.revoked) {
+      revokeFamily(record.familyId);
+      throw new AppError(401, 'refresh_token_reused', 'Refresh token was already used; please log in again');
+    }
     record.revoked = true;
-    return { userId: record.userId, refreshToken: issue(record.userId) };
+    return { userId: record.userId, refreshToken: issue(record.userId, record.familyId) };
   }
 
   function revokeAllFor(userId) {
@@ -72,5 +86,5 @@ export function createRefreshTokens({ clock = systemClock, ttlMs = REFRESH_TTL_M
     }
   }
 
-  return { issue, rotate, revokeAllFor };
+  return { issue, rotate, revokeAllFor, revokeFamily };
 }
