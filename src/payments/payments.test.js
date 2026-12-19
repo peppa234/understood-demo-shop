@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildShop, ITEMS } from '../../test/helpers.js';
+import { captureDelay } from './payments-service.js';
 import { FakePaymentProvider } from './provider.js';
+
+// A retry config that records the waits instead of sleeping.
+function recordingRetry() {
+  const delays = [];
+  return { delays, retry: { sleep: async (ms) => { delays.push(ms); }, random: () => 0.5 } };
+}
 
 async function paidOrder(overrides) {
   const shop = await buildShop(overrides);
@@ -133,4 +140,59 @@ test('refunds on different payments do not wait for each other', async () => {
   assert.deepEqual(started.sort(), [a.chargeId, b.chargeId].sort());
   release();
   await Promise.all(refunds);
+});
+
+test('capture retries transient provider errors with exponential backoff', async () => {
+  const provider = new FakePaymentProvider();
+  const { delays, retry } = recordingRetry();
+  const shop = await buildShop({ provider, retry });
+  const order = shop.services.orders.create(shop.customer.id, ITEMS);
+  provider.failNext('provider_unavailable');
+  provider.failNext('timeout');
+  const payment = await shop.services.payments.capture(shop.customer, order.id);
+  assert.equal(payment.amountCents, order.totalCents);
+  assert.deepEqual(delays, [200, 400]);
+  assert.equal(provider.chargeCount(), 1);
+  assert.equal(shop.services.orders.get(order.id).status, 'paid');
+});
+
+test('a declined card is not retried', async () => {
+  const provider = new FakePaymentProvider();
+  const { delays, retry } = recordingRetry();
+  const shop = await buildShop({ provider, retry });
+  const order = shop.services.orders.create(shop.customer.id, ITEMS);
+  provider.failNext('card_declined', { retryable: false });
+  await assert.rejects(shop.services.payments.capture(shop.customer, order.id), /card_declined/);
+  assert.deepEqual(delays, []);
+  assert.equal(provider.chargeCount(), 0);
+});
+
+test('a charge that succeeded but timed out is not charged twice', async () => {
+  const provider = new FakePaymentProvider();
+  const { delays, retry } = recordingRetry();
+  const shop = await buildShop({ provider, retry });
+  const order = shop.services.orders.create(shop.customer.id, ITEMS);
+  provider.timeoutAfterNextCharge();
+  const payment = await shop.services.payments.capture(shop.customer, order.id);
+  assert.equal(provider.chargeCount(), 1);
+  assert.deepEqual(delays, [200]);
+  assert.equal(payment.amountCents, order.totalCents);
+});
+
+test('after three failed attempts the order stays pending and capture answers 502', async () => {
+  const provider = new FakePaymentProvider();
+  const { delays, retry } = recordingRetry();
+  const shop = await buildShop({ provider, retry });
+  const order = shop.services.orders.create(shop.customer.id, ITEMS);
+  for (let i = 0; i < 4; i += 1) provider.failNext('provider_unavailable');
+  await assert.rejects(shop.services.payments.capture(shop.customer, order.id),
+    (err) => err.status === 502 && err.code === 'payment_failed');
+  assert.deepEqual(delays, [200, 400]);
+  assert.equal(shop.services.orders.get(order.id).status, 'pending');
+  // The fourth queued failure was never used: three attempts in total.
+  await assert.rejects(provider.charge({ amountCents: 1 }), /provider_unavailable/);
+});
+
+test('capture backoff doubles and is capped at 2 s', () => {
+  assert.deepEqual([0, 1, 2, 3, 4].map((a) => captureDelay(a)), [200, 400, 800, 1600, 2000]);
 });

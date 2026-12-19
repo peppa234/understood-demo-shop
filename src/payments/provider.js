@@ -14,9 +14,16 @@ export class FakePaymentProvider {
   #charges = new Map();
   #byIdempotencyKey = new Map();
   #failures = [];
+  #timeoutAfterCharge = false;
 
   failNext(code = 'provider_unavailable', { retryable = true } = {}) {
     this.#failures.push(new ProviderError(code, `Provider failure: ${code}`, { retryable }));
+  }
+
+  // Test helper: the next charge goes through at the provider, but the caller gets a retryable
+  // timeout, as when the response is lost on the way back.
+  timeoutAfterNextCharge() {
+    this.#timeoutAfterCharge = true;
   }
 
   #maybeFail() {
@@ -32,6 +39,10 @@ export class FakePaymentProvider {
     const charge = { chargeId: newId('ch'), amountCents, currency, refundedCents: 0 };
     this.#charges.set(charge.chargeId, charge);
     if (idempotencyKey) this.#byIdempotencyKey.set(idempotencyKey, charge.chargeId);
+    if (this.#timeoutAfterCharge) {
+      this.#timeoutAfterCharge = false;
+      throw new ProviderError('timeout', 'Provider did not answer in time', { retryable: true });
+    }
     return charge;
   }
 
