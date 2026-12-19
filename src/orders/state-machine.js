@@ -3,6 +3,8 @@ import { conflict } from '../shared/errors.js';
 export const OrderStatus = Object.freeze({
   PENDING: 'pending',
   PAID: 'paid',
+  // Paid, but waiting for a fraud review before it may ship (high-value orders).
+  ON_HOLD: 'on_hold',
   SHIPPED: 'shipped',
   DELIVERED: 'delivered',
   CANCELLED: 'cancelled',
@@ -12,7 +14,8 @@ export const OrderStatus = Object.freeze({
 // Allowed moves. Terminal states have no outgoing transitions.
 const TRANSITIONS = {
   pending: ['paid', 'cancelled'],
-  paid: ['shipped', 'cancelled', 'refunded'],
+  paid: ['shipped', 'cancelled', 'refunded', 'on_hold'],
+  on_hold: ['paid', 'cancelled'],
   shipped: ['delivered', 'refunded'],
   delivered: ['refunded'],
   cancelled: [],

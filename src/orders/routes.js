@@ -18,6 +18,10 @@ export function orderRoutes({ orders }) {
     res.json(await orders.cancel(req.user, req.params.id, req.body?.reason));
   });
 
+  router.post('/:id/release', requireRole('admin'), (req, res) => {
+    res.json(orders.release(req.user, req.params.id));
+  });
+
   router.post('/:id/ship', requireRole('admin'), async (req, res) => {
     const { trackingNumber } = req.body ?? {};
     if (!trackingNumber) throw badRequest('missing_tracking', 'trackingNumber is required');

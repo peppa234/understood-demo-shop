@@ -58,6 +58,21 @@ test('a reused refresh token is refused with refresh_token_reused', async () => 
   assert.equal(after.status, 401);
 });
 
+test('an admin releases a held order over HTTP; customers may not', async () => {
+  const customer = await login('alex@shop.test', 'customer-password');
+  const admin = await login('admin@shop.test', 'admin-password');
+  const order = await call('POST', '/orders', { token: customer, body: { items: [{ sku: 'TV-65', unitPriceCents: 90000, quantity: 1 }] } });
+  await call('POST', '/payments', { token: customer, body: { orderId: order.body.id } });
+  assert.equal((await call('GET', `/orders/${order.body.id}`, { token: customer })).body.status, 'on_hold');
+
+  assert.equal((await call('POST', `/orders/${order.body.id}/release`, { token: customer })).status, 403);
+  const ship = await call('POST', `/orders/${order.body.id}/ship`, { token: admin, body: { trackingNumber: 'T-1' } });
+  assert.equal(ship.status, 409);
+  const released = await call('POST', `/orders/${order.body.id}/release`, { token: admin });
+  assert.equal(released.status, 200);
+  assert.equal(released.body.status, 'paid');
+});
+
 test('errors come back as JSON with a code', async () => {
   assert.deepEqual((await call('GET', '/orders/ord_x')).body.error, 'unauthorized');
   const token = await login('alex@shop.test', 'customer-password');
