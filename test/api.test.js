@@ -73,6 +73,18 @@ test('an admin releases a held order over HTTP; customers may not', async () => 
   assert.equal(released.body.status, 'paid');
 });
 
+test('cancelling a paid order over HTTP refunds it', async () => {
+  const customer = await login('alex@shop.test', 'customer-password');
+  const admin = await login('admin@shop.test', 'admin-password');
+  const order = await call('POST', '/orders', { token: customer, body: { items: ITEMS } });
+  await call('POST', '/payments', { token: customer, body: { orderId: order.body.id } });
+  const cancelled = await call('POST', `/orders/${order.body.id}/cancel`, { token: customer, body: { reason: 'too late' } });
+  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.body.status, 'cancelled');
+  const seen = await call('GET', `/orders/${order.body.id}`, { token: admin });
+  assert.ok(seen.body.history.some((h) => h.event === 'refund'));
+});
+
 test('errors come back as JSON with a code', async () => {
   assert.deepEqual((await call('GET', '/orders/ord_x')).body.error, 'unauthorized');
   const token = await login('alex@shop.test', 'customer-password');

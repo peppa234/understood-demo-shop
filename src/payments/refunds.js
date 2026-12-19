@@ -27,12 +27,13 @@ export function createRefundsService({ provider, payments, orders, bus, clock = 
   }
 
   // Refund part or all of a captured payment. When the whole amount has been refunded,
-  // the payment becomes "refunded" and so does the order.
-  function refund(paymentId, request, by) {
-    return enqueue(paymentId, () => refundNow(paymentId, request, by));
+  // the payment becomes "refunded" and so does the order, except for a refund made while
+  // cancelling (forCancellation): that order ends up cancelled, not refunded.
+  function refund(paymentId, request, by, options = {}) {
+    return enqueue(paymentId, () => refundNow(paymentId, request, by, options));
   }
 
-  async function refundNow(paymentId, { amountCents, reason }, by) {
+  async function refundNow(paymentId, { amountCents, reason }, by, { forCancellation = false } = {}) {
     const payment = payments.get(paymentId);
     const order = orders.get(payment.orderId);
 
@@ -45,7 +46,9 @@ export function createRefundsService({ provider, payments, orders, bus, clock = 
     if (payment.status === PaymentStatus.REFUNDED) {
       throw conflict('already_refunded', `Payment ${paymentId} is already fully refunded`);
     }
-    if (!REFUNDABLE_ORDER_STATES.has(order.status)) {
+    // An order on hold for review can only be refunded by cancelling it (it cannot become "refunded").
+    const cancellingHeld = forCancellation && order.status === OrderStatus.ON_HOLD;
+    if (!REFUNDABLE_ORDER_STATES.has(order.status) && !cancellingHeld) {
       throw conflict('not_refundable', `Order ${order.id} is ${order.status}; nothing to refund`);
     }
     const remaining = payment.amountCents - payment.refundedCents;
@@ -69,9 +72,9 @@ export function createRefundsService({ provider, payments, orders, bus, clock = 
       refunds: [...payment.refunds, { id: result.refundId, amountCents, reason, by, at: clock.now() }],
     });
 
-    if (fullyRefunded) orders.markRefunded(order.id);
+    if (fullyRefunded && !forCancellation) orders.markRefunded(order.id);
     await bus.emit('payment.refunded', {
-      payment: updated, order: orders.get(order.id), amountCents, reason, refundId: result.refundId,
+      payment: updated, order: orders.get(order.id), amountCents, reason, refundId: result.refundId, forCancellation,
     });
     return updated;
   }

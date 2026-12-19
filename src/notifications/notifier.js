@@ -89,9 +89,11 @@ export function createNotifier({ channel, getUser, clock = systemClock, retry = 
   function subscribe(bus) {
     bus.on('order.paid', ({ order }) => notify(order.userId, 'order_paid', { order }));
     bus.on('order.shipped', ({ order }) => notify(order.userId, 'order_shipped', { order }));
-    bus.on('order.cancelled', ({ order, reason }) => notify(order.userId, 'order_cancelled', { order, reason }));
-    bus.on('payment.refunded', ({ order, amountCents, refundId }) =>
-      notify(order.userId, 'refund_issued', { order, amountCents, refundId }));
+    bus.on('order.cancelled', ({ order, reason, refundedCents }) =>
+      notify(order.userId, 'order_cancelled', { order, reason, refundedCents }));
+    // A refund made while cancelling is announced in the cancellation email instead.
+    bus.on('payment.refunded', ({ order, amountCents, refundId, forCancellation }) =>
+      (forCancellation ? undefined : notify(order.userId, 'refund_issued', { order, amountCents, refundId })));
   }
 
   return { notify, subscribe, deadLetters };

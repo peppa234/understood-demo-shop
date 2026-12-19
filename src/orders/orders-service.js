@@ -75,7 +75,8 @@ export function createOrdersService({ bus, clock = systemClock }) {
     return move(orderId, OrderStatus.DELIVERED);
   }
 
-  async function cancel(user, orderId, reason) {
+  // Returns the order if this user may cancel it now, else throws.
+  function assertCancellable(user, orderId) {
     const order = getFor(user, orderId);
     // Customers may cancel only before shipping, and never while the order is on hold for
     // review (an admin decides then); the state machine enforces the rest.
@@ -85,14 +86,28 @@ export function createOrdersService({ bus, clock = systemClock }) {
     if (user.role !== 'admin' && order.status !== OrderStatus.PENDING && order.status !== OrderStatus.PAID) {
       throw forbidden('This order can no longer be cancelled');
     }
+    return order;
+  }
+
+  // refundedCents: money given back as part of this cancellation (see cancellation.js), so the
+  // customer's cancellation email can say how much.
+  async function cancel(user, orderId, reason, { refundedCents = 0 } = {}) {
+    assertCancellable(user, orderId);
     const cancelled = move(orderId, OrderStatus.CANCELLED, { by: user.id, note: reason });
-    await bus.emit('order.cancelled', { order: cancelled, reason });
+    await bus.emit('order.cancelled', { order: cancelled, reason, refundedCents });
     return cancelled;
+  }
+
+  // A refund that does not change the order's state (one made while cancelling) still goes in
+  // the history.
+  function recordRefund(orderId, { amountCents, refundId, by }) {
+    const order = get(orderId);
+    return save({ ...order, history: [...order.history, { event: 'refund', amountCents, refundId, at: clock.now(), by }] });
   }
 
   function markRefunded(orderId) {
     return move(orderId, OrderStatus.REFUNDED);
   }
 
-  return { get, getFor, create, markPaid, release, ship, deliver, cancel, markRefunded };
+  return { get, getFor, create, markPaid, release, ship, deliver, assertCancellable, cancel, recordRefund, markRefunded };
 }

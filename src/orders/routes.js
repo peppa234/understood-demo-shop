@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { requireRole } from '../auth/middleware.js';
 import { badRequest } from '../shared/errors.js';
 
-export function orderRoutes({ orders }) {
+export function orderRoutes({ orders, cancellation }) {
   const router = Router();
 
   router.post('/', (req, res) => {
@@ -15,7 +15,7 @@ export function orderRoutes({ orders }) {
   });
 
   router.post('/:id/cancel', async (req, res) => {
-    res.json(await orders.cancel(req.user, req.params.id, req.body?.reason));
+    res.json(await cancellation.cancel(req.user, req.params.id, req.body?.reason));
   });
 
   router.post('/:id/release', requireRole('admin'), (req, res) => {
