@@ -70,7 +70,9 @@ export function createRefundsService({ provider, payments, orders, bus, clock = 
     });
 
     if (fullyRefunded) orders.markRefunded(order.id);
-    await bus.emit('payment.refunded', { payment: updated, order: orders.get(order.id), amountCents, reason });
+    await bus.emit('payment.refunded', {
+      payment: updated, order: orders.get(order.id), amountCents, reason, refundId: result.refundId,
+    });
     return updated;
   }
 
