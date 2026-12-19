@@ -3,6 +3,11 @@ import { newId, systemClock } from '../shared/runtime.js';
 import { priceOrder } from './pricing.js';
 import { OrderStatus, transition } from './state-machine.js';
 
+// Orders above this total wait for a fraud review after payment (100,000 cents = €1,000).
+export const FRAUD_REVIEW_THRESHOLD_CENTS = 100_000;
+
+export const needsFraudReview = (order) => order.totalCents > FRAUD_REVIEW_THRESHOLD_CENTS;
+
 export function createOrdersService({ bus, clock = systemClock }) {
   const orders = new Map();
 
@@ -46,10 +51,18 @@ export function createOrdersService({ bus, clock = systemClock }) {
     });
   }
 
+  // A high-value order moves on to on_hold straight away; the history keeps both moves.
   async function markPaid(orderId, paymentId) {
-    const order = save({ ...move(orderId, OrderStatus.PAID), paymentId });
+    let order = save({ ...move(orderId, OrderStatus.PAID), paymentId });
+    if (needsFraudReview(order)) order = move(orderId, OrderStatus.ON_HOLD, { note: 'fraud review' });
     await bus.emit('order.paid', { order });
     return order;
+  }
+
+  // After the fraud review: back to paid, so it can ship. Admins only.
+  function release(user, orderId) {
+    if (user.role !== 'admin') throw forbidden('Only an admin can release an order on hold');
+    return move(orderId, OrderStatus.PAID, { by: user.id, note: 'released after fraud review' });
   }
 
   async function ship(orderId, trackingNumber, by) {
@@ -64,7 +77,11 @@ export function createOrdersService({ bus, clock = systemClock }) {
 
   async function cancel(user, orderId, reason) {
     const order = getFor(user, orderId);
-    // Customers may cancel only before shipping; the state machine enforces the rest.
+    // Customers may cancel only before shipping, and never while the order is on hold for
+    // review (an admin decides then); the state machine enforces the rest.
+    if (user.role !== 'admin' && order.status === OrderStatus.ON_HOLD) {
+      throw forbidden('This order is being reviewed; please contact support to cancel it');
+    }
     if (user.role !== 'admin' && order.status !== OrderStatus.PENDING && order.status !== OrderStatus.PAID) {
       throw forbidden('This order can no longer be cancelled');
     }
@@ -77,5 +94,5 @@ export function createOrdersService({ bus, clock = systemClock }) {
     return move(orderId, OrderStatus.REFUNDED);
   }
 
-  return { get, getFor, create, markPaid, ship, deliver, cancel, markRefunded };
+  return { get, getFor, create, markPaid, release, ship, deliver, cancel, markRefunded };
 }
